@@ -365,6 +365,30 @@ test('imports a large CSV and safely skips it on retry', async ({ page, request 
   expect((await (await request.get(`${api}/cards`)).json() as unknown[])).toHaveLength(199)
 })
 
+test('imports several CSV files at once and keeps going past a refused file', async ({ page, request }) => {
+  const existing = await request.get(`${api}/cards`)
+  for (const card of await existing.json() as { id: number }[]) {
+    expect((await request.delete(`${api}/cards/${card.id}`)).ok()).toBeTruthy()
+  }
+
+  await page.goto('/')
+  await page.locator('input[type="file"]').setInputFiles([
+    { name: 'a.csv', mimeType: 'text/csv', buffer: Buffer.from('คำศัพท์,ชนิดของคำ,ความหมาย\nant,noun,มด\nbad,noun,\n') },
+    { name: 'broken.csv', mimeType: 'text/csv', buffer: Buffer.from('word,meaning\nbee,ผึ้ง\n') },
+    { name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from('คำศัพท์,ชนิดของคำ,ความหมาย\nant,verb,ทำงานหนัก\nbee,noun,ผึ้ง\n') },
+  ])
+  await expect(page.getByText('นำเข้า CSV เสร็จแล้ว 2 จาก 3 ไฟล์')).toBeVisible()
+  await expect(page.getByText('เพิ่ม 2 คำ · รวมข้อมูล 1 แถว · ข้ามคำซ้ำ 0 แถว · ข้อมูลไม่ครบ/ผิดรูปแบบ 1 แถว')).toBeVisible()
+  await expect(page.getByText('broken.csv · นำเข้าไม่ได้ทั้งไฟล์: CSV ต้องมีหัวคอลัมน์')).toBeVisible()
+  await expect(page.getByText('a.csv · แถว 3 · bad · นำเข้าไม่ได้: ไม่มีความหมาย')).toBeVisible()
+
+  // Files go up in order, so "ant" from b.csv merges into the card a.csv created.
+  const cards = await (await request.get(`${api}/cards`)).json() as { word: string; partsOfSpeech: string[]; meanings: string[] }[]
+  expect(cards).toHaveLength(2)
+  expect(cards.find(card => card.word === 'Ant')).toMatchObject({ partsOfSpeech: ['noun', 'verb'], meanings: ['มด', 'ทำงานหนัก'] })
+  await expect(page.getByText('Bee', { exact: true })).toBeVisible()
+})
+
 test('multiple choice rounds, retrying missed words and saved settings', async ({ page, request }) => {
   const existing = await request.get(`${api}/cards`)
   for (const card of await existing.json() as { id: number }[]) {

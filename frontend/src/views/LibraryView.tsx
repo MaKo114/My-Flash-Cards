@@ -137,13 +137,15 @@ export function LibraryView({ library, cards, filtered, filters, onFiltersChange
           ref={fileRef}
           type="file"
           accept=".csv,text/csv"
+          multiple
           disabled={importing}
           className="hidden"
           aria-label="เลือกไฟล์ CSV"
           onChange={event => {
-            const file = event.target.files?.[0]
-            if (file) void library.importFile(file)
+            // Copy the list before clearing the input, so the same files can be chosen again later.
+            const files = Array.from(event.target.files ?? [])
             event.target.value = ''
+            if (files.length > 0) void library.importFiles(files)
           }}
         />
         {cards.length > 0 && (
@@ -154,14 +156,14 @@ export function LibraryView({ library, cards, filtered, filters, onFiltersChange
         )}
       </div>
 
-      {library.importState && <ImportProgressNotice fileName={library.importState.fileName} progress={library.importState.progress} />}
+      {library.importState && <ImportProgressNotice state={library.importState} />}
       {library.importResult && <ImportResultNotice result={library.importResult} onClose={library.clearImportResult} />}
 
       {cards.length === 0 ? (
         <EmptyState
           icon={<BookOpen size={28} />}
           title="ยังไม่มีคำศัพท์"
-          description="เริ่มสะสมคำศัพท์คำแรก หรือนำเข้าจากไฟล์ CSV ที่มีคอลัมน์ คำศัพท์, ชนิดของคำ, ความหมาย"
+          description="เริ่มสะสมคำศัพท์คำแรก หรือนำเข้าจากไฟล์ CSV ที่มีคอลัมน์ คำศัพท์, ชนิดของคำ, ความหมาย (เลือกได้หลายไฟล์พร้อมกัน)"
           action={<div className="flex flex-wrap justify-center gap-2"><Button onClick={onAdd}><Plus size={16} /> เพิ่มคำแรก</Button>{importButton}</div>}
         />
       ) : (

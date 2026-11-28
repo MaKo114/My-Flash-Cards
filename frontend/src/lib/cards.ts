@@ -102,15 +102,50 @@ export function cardsToCsv(cards: Card[]) {
   return '\ufeff' + ['คำศัพท์,ชนิดของคำ,ความหมาย,คำใบ้,ตัวอย่างประโยค', ...rows].join('\r\n') + '\r\n'
 }
 
+export type ImportIssue = { row: number; word?: string; kind: 'skipped' | 'invalid'; reason: string }
+
+// What the server reports for one CSV file.
 export type ImportResult = {
   added: number
   merged: number
   skipped: number
   invalid: number
-  issues: { row: number; word?: string; kind: 'skipped' | 'invalid'; reason: string }[]
+  issues: ImportIssue[]
 }
 
 export type ImportProgress = { phase: 'uploading' | 'processing' | 'refreshing'; percent: number }
+
+// One file of a multi-file import: the server's result, or why the whole file was refused.
+export type FileImport =
+  | { fileName: string; result: ImportResult }
+  | { fileName: string; error: string }
+
+// The totals of every file in one import, with each issue labelled by the file it came from.
+export type ImportSummary = {
+  fileCount: number
+  added: number
+  merged: number
+  skipped: number
+  invalid: number
+  issues: (ImportIssue & { fileName: string })[]
+  failedFiles: { fileName: string; error: string }[]
+}
+
+export function summarizeImports(imports: FileImport[]): ImportSummary {
+  const summary: ImportSummary = { fileCount: imports.length, added: 0, merged: 0, skipped: 0, invalid: 0, issues: [], failedFiles: [] }
+  for (const item of imports) {
+    if ('error' in item) {
+      summary.failedFiles.push({ fileName: item.fileName, error: item.error })
+      continue
+    }
+    summary.added += item.result.added
+    summary.merged += item.result.merged
+    summary.skipped += item.result.skipped
+    summary.invalid += item.result.invalid
+    summary.issues.push(...item.result.issues.map(issue => ({ ...issue, fileName: item.fileName })))
+  }
+  return summary
+}
 
 export function filterCards(cards: Card[], letter: string, reviewOnly: boolean) {
   return cards.filter(card =>
