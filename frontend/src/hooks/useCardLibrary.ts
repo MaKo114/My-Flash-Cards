@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'
 import { api, UnauthorizedError } from '@/lib/api'
 import { readCachedCards, writeCachedCards } from '@/lib/card-cache'
-import { cardsToCsv, localDay, scheduleAnswer, type Card, type CardFields, type ImportProgress, type ImportResult, type StudyDay } from '@/lib/cards'
+import { cardsToCsv, localDay, scheduleAnswer, summarizeImports, type Card, type CardFields, type FileImport, type ImportProgress, type ImportSummary, type StudyDay } from '@/lib/cards'
 
 const undoSeconds = 6
 
@@ -18,6 +18,9 @@ function countAnswer(days: StudyDay[], today: string, correct: boolean) {
   return [updated, ...days.filter(item => item.date !== today)]
 }
 
+// The file being imported now; fileIndex counts from 1.
+export type ImportState = { fileName: string; fileIndex: number; fileCount: number; progress: ImportProgress }
+
 // Everything about the word list: loading (with the cached copy shown first), saving,
 // stars, challenge answers, delete with undo, CSV import/export and the study history.
 export function useCardLibrary({ generation, locked }: { generation: number; locked: boolean }) {
@@ -31,8 +34,8 @@ export function useCardLibrary({ generation, locked }: { generation: number; loc
   const [statsError, setStatsError] = useState('')
   const [reviewSaving, setReviewSaving] = useState<Set<number>>(() => new Set())
   const [pendingDelete, setPendingDelete] = useState<{ cards: Card[]; label: string } | null>(null)
-  const [importState, setImportState] = useState<{ fileName: string; progress: ImportProgress } | null>(null)
-  const [importResult, setImportResult] = useState<ImportResult | null>(null)
+  const [importState, setImportState] = useState<ImportState | null>(null)
+  const [importResult, setImportResult] = useState<ImportSummary | null>(null)
 
   // Set when the user changes cards before the first list request returns, so it does not overwrite them.
   const changedSinceFetch = useRef(false)
@@ -191,23 +194,43 @@ export function useCardLibrary({ generation, locked }: { generation: number; loc
     return () => window.removeEventListener('pagehide', flush)
   }, [])
 
-  async function importFile(file: File) {
-    if (importing.current) return
+  // Files are sent one at a time, so a word in a later file merges into the card an earlier file made.
+  // A refused file does not stop the rest; it is listed in the summary instead.
+  async function importFiles(files: File[]) {
+    if (importing.current || files.length === 0) return
     importing.current = true
     setImportResult(null)
     setError('')
-    setImportState({ fileName: file.name, progress: { phase: 'uploading', percent: 0 } })
+    const imports: FileImport[] = []
     try {
-      const result = await api.import(file, progress => setImportState({ fileName: file.name, progress }))
-      setImportResult(result)
-      setImportState({ fileName: file.name, progress: { phase: 'refreshing', percent: 100 } })
+      for (const [index, file] of files.entries()) {
+        const showProgress = (progress: ImportProgress) =>
+          setImportState({ fileName: file.name, fileIndex: index + 1, fileCount: files.length, progress })
+        showProgress({ phase: 'uploading', percent: 0 })
+        try {
+          imports.push({ fileName: file.name, result: await api.import(file, showProgress) })
+        } catch (cause) {
+          if (cause instanceof UnauthorizedError) return
+          imports.push({ fileName: file.name, error: cause instanceof Error ? cause.message : 'นำเข้าไม่สำเร็จ' })
+        }
+      }
+
+      // One refused file shows its reason in the error banner, as before multi-file import.
+      const [only] = imports
+      if (imports.length === 1 && 'error' in only) {
+        setError(only.error)
+        return
+      }
+      setImportResult(summarizeImports(imports))
+      if (!imports.some(item => 'result' in item)) return
+
+      const last = files[files.length - 1]
+      setImportState({ fileName: last.name, fileIndex: files.length, fileCount: files.length, progress: { phase: 'refreshing', percent: 100 } })
       try {
         updateCards(await api.list())
       } catch {
         setError('นำเข้าแล้ว แต่โหลดรายการคำศัพท์ล่าสุดไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ')
       }
-    } catch (cause) {
-      if (!(cause instanceof UnauthorizedError)) setError(cause instanceof Error ? cause.message : 'นำเข้าไม่สำเร็จ')
     } finally {
       importing.current = false
       setImportState(null)
@@ -228,7 +251,7 @@ export function useCardLibrary({ generation, locked }: { generation: number; loc
     studyDays, statsLoading, statsError, loadStudyDays,
     reviewSaving, saveCard, toggleReview, recordAnswer,
     pendingDelete, scheduleDelete, undoDelete, flushDeletes: commitDelete,
-    importState, importResult, clearImportResult: () => setImportResult(null), importFile, exportCsv,
+    importState, importResult, clearImportResult: () => setImportResult(null), importFiles, exportCsv,
   }
 }
 

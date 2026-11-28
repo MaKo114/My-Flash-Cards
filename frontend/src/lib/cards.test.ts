@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildChoices, cardsToCsv, dailyPlan, scheduleAnswer, filterByPartOfSpeech, filterCards, fitTextClass, isDue, memoryLevel, normalizeCard, studyStreak, isTypingMatch, searchCards, shuffleCards, typingFeedback, type Card } from './cards'
+import { buildChoices, cardsToCsv, dailyPlan, scheduleAnswer, filterByPartOfSpeech, filterCards, fitTextClass, isDue, memoryLevel, normalizeCard, studyStreak, isTypingMatch, searchCards, shuffleCards, summarizeImports, typingFeedback, type Card } from './cards'
 
 const extra = { example: '', srsStep: 0, dueOn: null, correctCount: 0, wrongCount: 0, firstStudiedOn: null }
 
@@ -152,5 +152,18 @@ describe('daily practice', () => {
     expect(plan.startedToday).toBe(1)
     expect(plan.fresh.map(card => card.id)).toEqual([12, 13])
     expect(dailyPlan([due, later, ...fresh], '2026-11-03', 0).fresh).toEqual([])
+  })
+})
+
+describe('multi-file import', () => {
+  it('adds up every file and labels issues and refused files by name', () => {
+    const summary = summarizeImports([
+      { fileName: 'a.csv', result: { added: 3, merged: 1, skipped: 0, invalid: 1, issues: [{ row: 4, word: 'bad', kind: 'invalid', reason: 'ไม่มีความหมาย' }] } },
+      { fileName: 'b.csv', error: 'CSV ต้องเข้ารหัสแบบ UTF-8' },
+      { fileName: 'c.csv', result: { added: 2, merged: 0, skipped: 1, invalid: 0, issues: [{ row: 2, word: 'ant', kind: 'skipped', reason: 'ข้อมูลของคำนี้มีอยู่แล้ว' }] } },
+    ])
+    expect(summary).toMatchObject({ fileCount: 3, added: 5, merged: 1, skipped: 1, invalid: 1 })
+    expect(summary.issues.map(issue => `${issue.fileName}:${issue.row}`)).toEqual(['a.csv:4', 'c.csv:2'])
+    expect(summary.failedFiles).toEqual([{ fileName: 'b.csv', error: 'CSV ต้องเข้ารหัสแบบ UTF-8' }])
   })
 })
